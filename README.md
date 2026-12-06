@@ -1,5 +1,7 @@
 # Agent Run Semantics Contract v0.5.0（提案 / proposal）
 
+[![Conformance](https://github.com/qlheric/agent-run-semantics-contract/actions/workflows/conformance.yml/badge.svg)](https://github.com/qlheric/agent-run-semantics-contract/actions/workflows/conformance.yml)
+
 **A cross-language reliability contract for agent runs** — states & legal transitions, idempotency scope, integer micro-USD budget with `reserve → settle`, JCS-hashed audit chain, capability-tiered tools, and a first-class `outcome_unknown` state that **cannot silently re-enter execution**.
 
 > **Status: v0.5.0-draft.** The three hard defects from review 01 are fixed and verified; the contract now includes a replayable audit chain. Seeking **≥2 independent human maintainer / implementer reviews**.
