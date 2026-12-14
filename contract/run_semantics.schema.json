@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://qlheric.github.io/agent-run-semantics-contract/v0.5.0/run_semantics.schema.json",
-  "title": "Agent Run 语义契约 v0.5.0",
-  "description": "M1 Agent Run 控制面语义契约 v0.5.0（单一真源）。本文只定形状，不定实现。",
+  "$id": "https://qlheric.github.io/agent-run-semantics-contract/v0.6.0/run_semantics.schema.json",
+  "title": "Agent Run 语义契约 v0.6.0",
+  "description": "M1 Agent Run 控制面语义契约 v0.6.0（单一真源）。本文只定形状，不定实现。",
   "type": "object",
   "additionalProperties": false,
   "patternProperties": {
@@ -39,7 +39,7 @@
       "properties": {
         "version": {
           "type": "string",
-          "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0"],
+          "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"],
           "description": "契约版本；版本变了还是同一契约（ID 永不重命名）。v0.3 起改为**版本集合**（不再 const），新增版本只改这一处"
         },
         "clock": {
@@ -128,7 +128,7 @@
         "reservations": {
           "type": "array",
           "items": { "$ref": "#/$defs/reservation" },
-          "description": "预算预留/结算条目（语义 4）：reserve → settle 两段扣费的结构化留痕；可为空数组"
+          "description": "预算预留/结算条目（语义 4）：reserve → settle 两段扣费的结构化留痕；可为空数组。v0.6 纪律⑩：run.side_effect_unknown == true 时任何一条都不得为 released / expired（由双端校验器执行，非 schema）"
         }
       }
     },
@@ -167,7 +167,7 @@
         "state": {
           "type": "string",
           "enum": ["held", "settled", "released", "expired"],
-          "description": "预留状态：held=持有中；settled=已结算；released=主动释放；expired=失效（必须 release 并留审计）"
+          "description": "预留状态：held=持有中；settled=已结算；released=主动释放；expired=失效（必须 release 并留审计）。v0.6 纪律⑩：副作用未知（side_effect_unknown == true）期间不得为 released / expired，须保持 held 直到外部对账清除未知态（settled 允许）"
         },
         "settled_micro": {
           "type": ["integer", "null"],

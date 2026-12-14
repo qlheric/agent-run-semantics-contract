@@ -1,7 +1,7 @@
 {
   "$comment": "created 状态样例：framework=agent_framework、policy.capability_tier=write、retry_profile=read_only、step.side_effect=idempotent、approval=rejected",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "agent_framework"
   },

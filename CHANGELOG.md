@@ -2,6 +2,14 @@
 
 All versions are **the same contract** (the `$id` never renames); the version set in `spec.version` lists compatible schema shapes.
 
+## v0.6.0 — 2026-12-15
+
+Reservation hold guard, from community feedback in [A2A Discussion #2429](https://github.com/a2aproject/A2A/discussions/2429) (community comments, not an A2A TSC decision; disposition in [`REVIEWS/2026-12-15-a2a-discussion-2429.md`](REVIEWS/2026-12-15-a2a-discussion-2429.md)).
+
+- **Discipline ⑩**: while `run.side_effect_unknown == true`, every `run.reservations[].state` must be `held` or `settled` — `released` and `expired` are rejected at `/run/reservations/<i>/state` by both validators. This prevents a budget hold from being freed while the call may already have been billed (double-spend on the next attempt).
+- **Fixtures**: `run_outcome_unknown.json` now carries a `held` reservation; two new negative fixtures cover `released` and `expired`. Set: 14 valid + 16 invalid.
+- **Golden output** regenerated from the Java implementation: **37 cases** (7 commands + 30 digests); Python implementation byte-identical; version identifiers aligned to `0.6.0`.
+
 ## v0.5.0 — 2026-11-08
 
 Vocabulary folding + audit reproducibility, driven by review 01 items #5 (tool tiers) and #23 (result strings in the hash).

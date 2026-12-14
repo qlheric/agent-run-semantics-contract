@@ -1,7 +1,7 @@
 {
   "$comment": "v0.5 负例：audit 载荷的 result_digest 不是 64 位小写 hex（长度不足）⇒ 期望拒绝路径 /run/audit/0/payload/result_digest",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "langgraph"
   },

@@ -1,7 +1,7 @@
 {
-  "$comment": "outcome_unknown 状态样例：非幂等副作用失败 ⇒ 结果未知（不是 failed），调用方不得直接重试",
+  "$comment": "outcome_unknown 状态样例：非幂等副作用失败 ⇒ 结果未知（不是 failed），调用方不得直接重试；v0.6 起带一条 held 预留（副作用未知期间不得 released/expired，纪律⑩）",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "langgraph"
   },
@@ -82,7 +82,18 @@
         "result_budget_bytes": 1024
       }
     ],
-    "reservations": []
+    "reservations": [
+      {
+        "id": "resv_outcome_unknown_009_s0",
+        "step_id": "step_0",
+        "attempt": 1,
+        "amount_micro": 100000,
+        "price_snapshot_id": "price-2026-11-01",
+        "state": "held",
+        "settled_micro": null,
+        "refund_micro": null
+      }
+    ]
   },
   "step": [
     {

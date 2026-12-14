@@ -1,50 +1,58 @@
-# Agent Run Semantics Contract v0.5.0（提案 / proposal）
+# Agent Run Semantics Contract v0.6.0 (proposal / 提案)
 
 [![Conformance](https://github.com/qlheric/agent-run-semantics-contract/actions/workflows/conformance.yml/badge.svg)](https://github.com/qlheric/agent-run-semantics-contract/actions/workflows/conformance.yml)
 
 **A cross-language reliability contract for agent runs** — states & legal transitions, idempotency scope, integer micro-USD budget with `reserve → settle`, JCS-hashed audit chain, capability-tiered tools, and a first-class `outcome_unknown` state that **cannot silently re-enter execution**.
 
-> **Status: v0.5.0-draft.** The three hard defects from review 01 are fixed and verified; the contract now includes a replayable audit chain. Seeking **≥2 independent human maintainer / implementer reviews**.
+> **Status: v0.6.0-draft** — seeking **≥2 independent human maintainer / implementer reviews**. The hard defects from review 01 are fixed; v0.6.0 adds a budget-hold guard for ambiguous outcomes, from community feedback in [A2A Discussion #2429](https://github.com/a2aproject/A2A/discussions/2429).
 > 👉 **[Read the proposal](PROPOSAL.md)** · **[Give a 10-minute review](https://github.com/qlheric/agent-run-semantics-contract/issues/new?template=run-semantics-response.md)** · **[Discussion issue #1](https://github.com/qlheric/agent-run-semantics-contract/issues/1)**
 
-## What is new in v0.3.0 → v0.5.0 (all from review 01, all verified)
+## What v0.6.0 adds
 
-| Review finding | What changed |
+- **Discipline ⑩ — no releasing a budget hold while the side effect is unknown.** When `run.side_effect_unknown == true`, every `run.reservations[].state` must be `held` or `settled`; `released` and `expired` are rejected at `/run/reservations/<i>/state` by both validators. This closes a double-spend path: the call may already have been billed, so its budget must not be freed before reconciliation.
+- **Fixtures:** `run_outcome_unknown.json` now carries a `held` reservation; two new negative fixtures cover `released` and `expired`. Set: **14 valid + 16 invalid**.
+- **Evidence:** Java-generated golden regenerated — **37 byte-exact cases** (7 commands + 30 digests); version identifiers aligned to **0.6.0**.
+
+The A2A thread also suggested packaging budget, audit-chain and unknown-outcome semantics as opt-in A2A extensions rather than core changes. That remains a design direction; details are recorded in [`REVIEWS/2026-12-15-a2a-discussion-2429.md`](REVIEWS/2026-12-15-a2a-discussion-2429.md).
+
+## What the contract covers
+
+| Area | Contract decision |
 |---|---|
-| Validator never read `status-transitions.json`; fixtures disagreed with each other | The transition table is now the **authoritative source** both implementations read; every fixture must equal it, or CI fails |
-| Fixture audit hashes were placeholders and did not match our own formula | Audit hashing is now **`sha256(JCS([seq, ts_ms, type, run_id, step_id, attempt, JCS(payload), prev_hash]))`** (RFC 8785), all fixtures recomputed, and a tampered-chain fixture must be rejected at `/run/audit/<i>/hash` |
-| "Two implementations, byte-identical" was only a claim | Both implementations (independent Python and Java) emit **byte-identical output** for `--all`, `--schema`, `--coverage`, `--fields`, `--digest` (26 fixtures), `--verify-chain`, and `--replay`. The **Java-generated golden output is committed in [`tools/golden/`](tools/golden/)** — see *Verify it yourself* below |
-| `reserve → settle` existed only in prose | `$defs/reservation` + `run.reservations` are in the schema; retry reuses the same reservation id; price snapshot frozen per reservation |
-| `step` was a single object while docs said `step[]` | `step` is an **array**; a multi-step fixture proves it |
-| `ts` had no format and entered the hash | Timestamps are `ts_ms: integer` (epoch ms) — no timezone/format divergence possible |
-| `outcome_unknown → running` was legal (safety hole) | **Removed and blacklisted** (`forbidden`): the validator fails if anyone adds it back |
-| Missing edges (`created → waiting_approval`, `paused → failed`, `degraded → …`, `outcome_unknown → cancelled`) | Added; `outcome_unknown → succeeded/failed` requires an `evidence_ref` from reconciliation |
-| Canonical JSON conflicted with JCS | JCS is adopted for hashing (including UTF-16 code-unit key ordering); floats are allowed in tool args (only money stays integer micro-USD) |
-| Tool capability tiers were our own vocabulary | v0.5.0 folds them into **MCP `ToolAnnotations`** (`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`), with validators enforcing consistency and keeping `openWorldHint` as the predictor of `outcome_unknown` |
-| `audit_payload.result` was free text hashed as-is | v0.5.0 replaces it with **`result_digest`** (sha256 of canonical bytes) — identical results can no longer hash differently |
-| Audit chain could not be checked against the state machine | **`--replay`**: every `state_transition` entry is replayed in order; first `from` must be `created`, edges must be legal, and leaving `outcome_unknown` requires `evidence_ref`. Tampering with a transition breaks both the hash chain and the replay |
-
-Version history and evidence: [`CHANGELOG.md`](CHANGELOG.md) · review dispositions: [`REVIEWS/`](REVIEWS/).
+| States & transitions | 9 run states; one machine-readable transition authority; `outcome_unknown` cannot re-enter `running`, and leaving it requires an `evidence_ref` |
+| Budget | Integer micro-USD, `reserve → settle`, retries reuse one reservation id, price snapshot frozen; **v0.6:** holds cannot be released or expired while the side effect is unknown |
+| Idempotency | `run.idempotency_key` + `step[].dedupe_scope`, with `args_digest` over canonical JSON |
+| Audit | Append-only JCS-hashed chain; `--replay` checks every `state_transition` against the authoritative table |
+| Tools | Capability tiers (`read/write/destructive`) mapped to MCP `ToolAnnotations`; `effective_tier = min(policy, tool)`; `openWorldHint` kept as a predictor of `outcome_unknown` |
+| Reproducibility | Schema + fixtures + two independent validators (Python and Java); the Java-generated golden outputs are committed |
 
 ## Verify it yourself (2 minutes)
 
 ```bash
 python -m pip install "jsonschema>=4.20"
-python tools/contract_check.py --all     # valid 14/14 · invalid 14/14
-python tools/check_versions.py           # version consistency (id/title/enum/transitions/CHANGELOG)
-python tools/check_golden.py             # Python impl vs Java-generated golden: 35/35 byte-identical
+python tools/contract_check.py --all     # valid 14/14 · invalid 16/16
+python tools/check_versions.py           # version consistency ($id/title/enum/transitions/CHANGELOG)
+python tools/check_golden.py             # Python impl vs Java-generated golden: 37/37 byte-identical
 ```
 
-`tools/golden/` is **generated by the independent Java implementation** (not copied from Python): 7 command outputs, 28 per-fixture digests, exit codes for 35 cases, and a `MANIFEST.json` with sha256 per file. `tools/check_golden.py` reruns every case with the Python implementation and compares **bytes** — any divergence fails CI. This is the answer to review 01's "your two implementations are both yours" objection: agreement is now checkable by a third party, in this repository.
+`tools/golden/` is generated by the independent Java implementation: 7 command outputs, 30 per-fixture digests, exit codes for 37 cases, and a `MANIFEST.json` with a sha256 per file. `tools/check_golden.py` reruns every case with the Python implementation and compares **bytes** — any divergence fails CI.
 
 ## External review status
 
 | # | Reviewer | Type | Date | Headline | Our disposition |
 |---|---|---|---|---|---|
 | 01 | 豆包 (AI reviewer, relayed by owner) | **AI technical review** — not a human maintainer | 2026-11-06 | "Duplicate shell, not core": states/tool tiers/idempotency are standardised; conformance criteria are not. Found 3 hard defects + 11 P0/P1 findings | **All verified true and accepted.** Fixes landed in v0.3.0–v0.4.0; record + evidence: [`REVIEWS/2026-11-06-review-01.md`](REVIEWS/2026-11-06-review-01.md) |
+| 02 | A2A Discussion #2429 commenters: @ZYZ666-RGB, @renezander030, @urbisjuridica-ctrl | **Community technical feedback** — not A2A maintainers / TSC | 2026-11-25 – 2026-12-09 | Budget/audit/unknown semantics should be opt-in extensions; releasing a reservation while side effects are unknown can double-spend | **Accepted in part.** v0.6.0 adds discipline ⑩ and negative fixtures; extension packaging stays a design direction. Record: [`REVIEWS/2026-12-15-a2a-discussion-2429.md`](REVIEWS/2026-12-15-a2a-discussion-2429.md) |
 
-> Goal remains **≥2 independent human maintainer / implementer reviews**; AI reviews are recorded but do not count toward that goal.
+> Goal remains **≥2 independent human maintainer / implementer reviews**. Community comments and AI reviews are recorded, but they are not A2A/TSC endorsements.
 
 ## Why this exists
 
-Protocols standardise *how agents talk* (A2A) and *how long-running tool calls are tracked* (MCP Tasks). They deliberately leave to implementations the decisions that determine whether a retry is safe. This repo proposes those as an **interoperable contract** — and, since v0.4.0, one thing that can be *checked*: an audit chain that replays into a legal state sequence.
+Protocols standardise *how agents talk* (A2A) and *how long-running tool calls are tracked* (MCP Tasks). They deliberately leave to implementations the decisions that determine whether a retry is safe. This repo proposes those as an **interoperable contract** — and one thing that can be *checked*: an audit chain that replays into a legal state sequence.
+
+## Repository map
+
+- [`contract/`](contract/) — schema, authoritative transitions, fixtures, semantics ([`contract/README.md`](contract/README.md)) and cross-language protocol ([`contract/CONFORMANCE.md`](contract/CONFORMANCE.md))
+- [`PROPOSAL.md`](PROPOSAL.md) — motivation, related work, open questions
+- [`CHANGELOG.md`](CHANGELOG.md) · [`REVIEWS/`](REVIEWS/) — version history and review evidence
+- [`tools/`](tools/) — Python validator, version/golden checks, Java-generated golden

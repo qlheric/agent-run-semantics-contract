@@ -1,7 +1,7 @@
 {
   "$comment": "负例：审计链第 2 条（seq=1）的 hash 被篡改 ⇒ 期望拒绝路径 /run/audit/1/hash（由链校验拒绝，不是 schema 拒绝）",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "langgraph"
   },

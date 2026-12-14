@@ -1,7 +1,7 @@
 {
   "$comment": "v0.5 负例：工具 annotations 与 tier/side_effect 不一致（annotations 声明只读，但 tier=read / side_effect=none 的条目被标成 destructiveHint=true）⇒ 期望拒绝路径 /run/tools/0/annotations",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "agent_framework"
   },

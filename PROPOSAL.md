@@ -1,7 +1,7 @@
-# Agent Run Semantics Contract v0.5.0 (proposal, for review)
+# Agent Run Semantics Contract v0.6.0 (proposal, for review)
 
-> **Status**: v0.5.0-draft, seeking **at least 2 external technical reviews**. The three hard defects from review 01 are fixed; version history in [`CHANGELOG.md`](CHANGELOG.md).
-> **What changed since review 01**: transition-table authority is now real (both implementations read it), audit hashes are computed per RFC 8785 JCS (all fixtures recomputed), `reserve → settle` and `step[]` are in the schema, `outcome_unknown → running` is removed and blacklisted, and a new **`--replay`** check ties the audit chain to the state machine.
+> **Status**: v0.6.0-draft, seeking **at least 2 external technical reviews**. The three hard defects from review 01 are fixed; version history in [`CHANGELOG.md`](CHANGELOG.md).
+> **What changed since review 01**: transition-table authority is now real (both implementations read it), audit hashes are computed per RFC 8785 JCS (all fixtures recomputed), `reserve → settle` and `step[]` are in the schema, `outcome_unknown → running` is removed and blacklisted, and a new **`--replay`** check ties the audit chain to the state machine. v0.5.0 mapped tool tiers to MCP `ToolAnnotations` and replaced free-text audit results with `result_digest`; **v0.6.0** adds a reservation-hold guard for ambiguous outcomes, from community feedback in [A2A Discussion #2429](https://github.com/a2aproject/A2A/discussions/2429) (see [`REVIEWS/2026-12-15-a2a-discussion-2429.md`](REVIEWS/2026-12-15-a2a-discussion-2429.md)).
 > **The claim we now consider checkable**: *an audit chain that replays into a legal state sequence, and refuses to leave `outcome_unknown` without evidence.*
 > Response channel: open an issue with `[run-semantics]` (template provided) or comment on #1.
 > Every external review will be listed by name in this file with accept/reject decisions.
@@ -23,7 +23,7 @@ A **reliability contract for one run**: states, legal transitions, idempotency s
 
 Consequence: **tampering with any state transition breaks both the hash chain and the replay check.** A chain that merely appends hashes cannot make that statement. We believe this combination (replayable audit ⇒ legal state sequence) is not present in A2A, MCP Tasks, or OTel GenAI.
 
-## 1. Contract shape (v0.4.0)
+## 1. Contract shape (v0.6.0)
 
 - A run document = `{spec, run, step[]}`; `additionalProperties: false` at every level, with an `extensions`/`x-` escape hatch for interoperable extension fields.
 - **51 exported fields** (`python tools/contract_check.py --fields --count`); clone-and-run validator in `tools/contract_check.py`.
@@ -32,12 +32,12 @@ Consequence: **tampering with any state transition breaks both the hash chain an
 |---|---|
 | States | 9: `created / running / waiting_approval / paused / degraded / succeeded / failed / cancelled / outcome_unknown` |
 | Transitions | **single authority = `contract/status-transitions.json`** (schema only defines shape; fixture tables are examples) |
-| Budget | **integer micro-USD**, floats rejected; `reserve → settle`; retries never reserve twice; difference refunded |
-| Idempotency | `step.idempotency_scope = run_id/step_id/tool`; `step.attempt` + `policy.max_attempts` |
-| Audit | append-only hash chain: `sha256(seq|ts|type|run_id|step_id|attempt|canonical(payload)|prev_hash)`, genesis `prev_hash` = 64 zeros |
-| Tools | catalog filtered by `policy.capability_tier` (`read/write/destructive`), approval gate (PEP) outside the model |
+| Budget | **integer micro-USD**, money never floating point; `reserve → settle`; retries never reserve twice; difference refunded; while `side_effect_unknown=true`, reservations must be `held` or `settled` (not `released` / `expired`) |
+| Idempotency | `run.idempotency_key` + `step[].dedupe_scope`, `step.attempt` + `policy.max_attempts`; `args_digest` over canonical JSON |
+| Audit | append-only JCS hash chain: `sha256(JCS([seq, ts_ms, type, run_id, step_id, attempt, JCS(payload), prev_hash]))`, genesis `prev_hash` = 64 zeros; `--replay` checks legal transitions and requires `evidence_ref` to leave `outcome_unknown` |
+| Tools | catalog filtered by `policy.capability_tier` (`read/write/destructive`), `effective_tier = min(policy, tool)`, annotations mapped to MCP `ToolAnnotations`; approval gate (PEP) outside the model |
 | Ambiguity | `outcome_unknown`: side effect may have happened ⇒ **automatic retry forbidden**; resolve via ledger/reconciliation |
-| Canonical JSON | keys by code point, arrays preserved, null keys dropped, NFC, UTF-8 unescaped, floats always rejected |
+| Canonical JSON | JCS (UTF-16 key order) for audit hashing; code-point canonical for `args_digest` (NFC, null keys dropped, ES Number::toString floats allowed in args, money stays integer micro-USD) |
 
 ## 2. Related work & differences (new in v0.2 — the main thing we want reviewed)
 
@@ -48,7 +48,7 @@ We deliberately compare against the nearest work instead of asserting novelty.
 | **A2A Protocol v1.0.0** ([spec](https://a2a-protocol.org/latest/specification/)) | Inter-agent protocol: Task data model, task states, idempotency semantics (§3.3.1), streaming & async delivery, task listing/cancel; terminal tasks cannot restart | A2A is a **messaging/interop** standard between agents; it intentionally leaves budget accounting, audit-chain format, and tool-capability tiers to implementations. We add a *control-plane ⇄ execution-plane* contract for those, plus a canonical transition-table artifact | Should this contract be re-expressed as an **A2A profile** (map our 9 states onto A2A TaskState + budget/audit extensions) instead of a standalone schema? |
 | **MCP Tasks extension** (protocol `2026-07-28`, `io.modelcontextprotocol/tasks`; [overview](https://modelcontextprotocol.io/extensions/tasks/overview)) | Long-running operation lifecycle: `working / input_required / completed / failed / cancelled`, durable task handle, `tasks/get|update|cancel`, TTL + poll interval; task-augmented calls are not retried while inline calls may retry on transport error | MCP Tasks is a **transport/session** lifecycle. We specify run-level semantics *around* it: budget reservation, audit chain, idempotency scope, and explicit `outcome_unknown` semantics | Should our state names align to MCP task statuses (`input_required` vs `waiting_approval`), and should "task calls are never retried" be a rule in this contract? |
 | **OpenTelemetry GenAI semantic conventions** (in Development as of 2026; `gen_ai.*`, `invoke_agent` / `chat` / `execute_tool` spans) | Observability: span naming and attributes for agent and tool calls | Telemetry ≠ semantics: OTel can describe a retry but cannot forbid it. We keep the contract separate and expose an audit payload that can be projected into spans | Are our audit entry fields a superset/subset of what OTel agent spans need? Should we publish a projection mapping? |
-| **"Reliable Execution of Consequential AI Agent Actions Under Retries and Ambiguous Outcomes"** — Oswald, *Once Research*, technical note v1.0, 2026-09-26, DOI [10.5281/zenodo.22969881](https://doi.org/10.5281/zenodo.22969881) | Frames the ambiguous-outcome execution problem; logical operation identity, effect binding, durable outcome state, conservative `UNKNOWN` handling, reconciliation, selective protection of consequential mutations; reference implementation "Once"; explicitly does *not* claim universal exactly-once | Substantial overlap with our `outcome_unknown` + idempotency + capability tiers. Our deliverable differs in form: JSON Schema + 14 fixtures + cross-language conformance — something two vendors can *check against each other* rather than integrate a component | Is our contract a defensible *interop layer* for this model, or should it be folded into that work's terminology (e.g. rename `outcome_unknown` → `UNKNOWN`)? Being told "you are a profile of prior art" is a useful review. |
+| **"Reliable Execution of Consequential AI Agent Actions Under Retries and Ambiguous Outcomes"** — Oswald, *Once Research*, technical note v1.0, 2026-09-26, DOI [10.5281/zenodo.22969881](https://doi.org/10.5281/zenodo.22969881) | Frames the ambiguous-outcome execution problem; logical operation identity, effect binding, durable outcome state, conservative `UNKNOWN` handling, reconciliation, selective protection of consequential mutations; reference implementation "Once"; explicitly does *not* claim universal exactly-once | Substantial overlap with our `outcome_unknown` + idempotency + capability tiers. Our deliverable differs in form: JSON Schema + 30 fixtures + cross-language conformance — something two vendors can *check against each other* rather than integrate a component | Is our contract a defensible *interop layer* for this model, or should it be folded into that work's terminology (e.g. rename `outcome_unknown` → `UNKNOWN`)? Being told "you are a profile of prior art" is a useful review. |
 | **Agentic AI Foundation / ecosystem consolidation** (A2A joined AAIF, 2026-08) | Distribution and governance for agent interop | We do not want a competing standard; we want a reviewable artifact and, if it survives review, a home in an existing effort | Which venue should this be proposed to (AAIF working group? A2A extension? MCP extension?) rather than a standalone repo? |
 
 **What we explicitly do NOT claim**: that no one has solved this; that our schema is frozen; that our implementation is a reference for multi-tenant or exactly-once delivery.
@@ -59,15 +59,15 @@ Python validator + independent Java implementation validate the **same fixtures*
 
 ```bash
 python -m pip install "jsonschema>=4.20"
-python tools/contract_check.py --all     # valid=14/14, invalid=14/14
+python tools/contract_check.py --all     # valid=14/14, invalid=16/16
 python tools/check_versions.py           # version consistency
-python tools/check_golden.py             # Python impl vs Java-generated golden: 35/35 byte-identical
+python tools/check_golden.py             # Python impl vs Java-generated golden: 37/37 byte-identical
 ```
 
-- `tools/golden/` is produced by the **independent Java implementation**: 7 command outputs, 26 per-fixture digests, exit codes for 33 cases, and `MANIFEST.json` with sha256 per file;
+- `tools/golden/` is produced by the **independent Java implementation**: 7 command outputs, 30 per-fixture digests, exit codes for 37 cases, and `MANIFEST.json` with sha256 per file;
 - `tools/check_golden.py` reruns every case with the Python implementation and compares **bytes** — divergence fails CI;
 - valid/invalid fixtures: same reject **paths** and exit codes across implementations;
-- canonical JSON + sha256 (JCS): byte-identical across all 26 fixtures;
+- canonical JSON + sha256 (JCS): byte-identical across all 30 fixtures;
 - exit-code discipline documented (`mvn` wrappers fold exit codes).
 
 ## 4. Review in 10 minutes (new)
@@ -92,9 +92,10 @@ python tools/check_golden.py             # Python impl vs Java-generated golden:
 1. "Mainstream frameworks do not expose agent-step reliability semantics" is based on README/documentation review, not source reading; undocumented precedents may exist.
 2. OTel GenAI conventions are still in Development; our projection mapping is not written.
 3. Spring Boot / JDK 25 support matrices were not verified (implementation avoids Lombok, targets Java 21).
-4. Fixture-level transition tables are not yet forced to match the authoritative table (examples only).
+4. The reservation-hold guard is snapshot-level: it does not prove event ordering (e.g. that a hold was released before or after the unknown state was entered); runtime enforcement remains the control plane's job.
 5. Cost accounting records tokens only; without a price source `cost_micro_usd` is `null` (we refuse to fabricate numbers).
 6. No multi-tenant or multi-run scheduling semantics in scope.
+7. The v0.6.0 guard requires only `released` / `expired` to be rejected while `side_effect_unknown=true`; `settled` is allowed for reservations settled earlier in a multi-step run. Per-attempt reservation binding beyond `step_id` / `attempt` is not yet enforced.
 
 ## 7. How to respond
 

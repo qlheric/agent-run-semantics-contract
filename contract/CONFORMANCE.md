@@ -1,4 +1,4 @@
-# 双端一致性比对协议（Conformance Protocol v0.5.0）
+# 双端一致性比对协议（Conformance Protocol v0.6.0）
 
 > 目的：证明 **Java 侧（TASK-001）与 Python 侧** 对同一份契约的理解**逐字节一致**。
 > 唯一真源 = `contract/run_semantics.schema.json`。
@@ -20,7 +20,7 @@
 | 命令 | 期望输出（stdout） | exit |
 |---|---|---|
 | `python tools/contract_check.py --schema` | `schema ok` | 0 |
-| `python tools/contract_check.py --all` | 9 行 `rejected <相对路径> path=<RFC6901>` + `valid=N/N passed` + `invalid=9/9 rejected` | 0（fixture 不符预期 ⇒ 2） |
+| `python tools/contract_check.py --all` | 每条被拒 invalid 一行 `rejected <相对路径> path=<RFC6901>` + `valid=N/N passed` + `invalid=M/M rejected` | 0（fixture 不符预期 ⇒ 2） |
 | `python tools/contract_check.py --verify-chain` | 每条含 audit 的 valid fixture 一行 `chain ok <相对路径> entries=<N>` + 汇总行 `chain=<通过>/<总数> verified` | 0（有链不符 ⇒ 2） |
 | `python tools/contract_check.py --replay` | 每条含 audit 的 valid fixture 一行 `replay ok <相对路径> transitions=<N>` + 汇总行 `replay=<通过>/<总数> verified` | 0（有重放不符 ⇒ 2） |
 | `python tools/contract_check.py --coverage` | 单行 JSON（键排序）`{"boundaries":{...},"enums":{...},"missing":[]}` | 0（`missing` 非空 ⇒ 3） |
@@ -296,7 +296,7 @@ replay=<通过数>/<总数> verified
 | `python tools/contract_check.py --replay` | 对所有含 `run.audit` 的 valid fixture 单独重放 |
 
 > **检查顺序**（两端必须一致，错了输出会分叉）：
-> `schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档裁决（纪律⑥）→ 副作用标志（纪律⑦）→ replay（纪律⑧）`。
+> `schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档裁决（纪律⑥）→ 副作用标志（纪律⑦）→ replay（纪律⑧）→ 工具注解一致性（纪律⑨）→ 预留保持（纪律⑩）`。
 
 ## 3.8 v0.5 新纪律⑨：工具注解折叠 MCP ToolAnnotations（TASK-050）
 
@@ -359,7 +359,7 @@ v0.5 起 `$defs/tool_entry` 增加 `annotations`（**四键必填，不许省略
 ### 3.8.4 检查顺序（两端必须一致，错了输出会分叉）
 
 `schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档裁决（纪律⑥）→
-副作用标志（纪律⑦）→ replay（纪律⑧）→ 工具注解一致性（纪律⑨）`。
+副作用标志（纪律⑦）→ replay（纪律⑧）→ 工具注解一致性（纪律⑨）→ 预留保持（纪律⑩）`。
 
 ## 3.9 v0.5 新口径：`result_digest`（替代 `result`）
 
@@ -401,6 +401,43 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 但注意：**payload 变了 ⇒ 哈希变了** ⇒ 存量 fixture 的 `hash` 必须**按新公式重算**
 （不是手改，是工具算）。
 
+## 3.10 v0.6 新纪律⑩：副作用未知期间禁止释放预留（TASK-051）
+
+> 与纪律④–⑨同性质：**Java 侧与 Python 侧都必须实现**，否则两端 `--all` 输出会分叉。
+
+### 3.10.1 为什么（双花风险）
+
+`outcome_unknown` 表示非幂等副作用的**结果未知**（调用可能已扣费）。
+v0.5 之前没有任何规则把 `reservation.state` 与 `side_effect_unknown` 绑定：
+`outcome_unknown` 时若把预留改成 `released` / `expired`，下一次尝试就能再次预扣同一笔预算
+⇒ 实际已扣费的调用被重复花费（双花）。
+
+### 3.10.2 判据（违反 ⇒ 拒绝路径 `/run/reservations/<i>/state`）
+
+* **触发**：`run.side_effect_unknown` 为布尔 `true`（纪律⑦已保证此时 `run.status == outcome_unknown`）；
+* **检查**：`run.reservations[i].state`；为 `"released"` 或 `"expired"` ⇒ 判红，
+  RFC 6901 路径固定为 **`/run/reservations/<i>/state`**（i 为 0 基下标）；
+* **放行**：`"held"` / `"settled"`（多步 run 里此前步骤的预留可以已结算）；
+  `side_effect_unknown == false` 时完全不受本纪律限制（`run_multi_step.json` 已有 `released`，必须继续通过）；
+* 预留必须保持 `held` 直到外部对账清除未知态；
+* 形状不对（`reservations` 非数组、元素非对象、`state` 缺失或非字符串）⇒ **不重复报错**，
+  跳过，交给 schema 报错（否则同一处问题报两遍、路径不一致 ⇒ 双端输出分叉）；
+* 违规消息统一口径：`副作用未知期间预留不得释放：state=<值>（必须保持 held 直到外部对账清除未知态）`；
+* **不用 JSON Schema 的 `if/then` 实现** —— 规则落在双端校验器
+  （Python `check_unknown_reservation_hold()` / Java `ReservationHoldDiscipline.checkUnknownReservationHold()`）。
+
+**负例**（两条；底稿为改为带一条 `held` 预留的 `run_outcome_unknown.json`，仅改预留 `state`）：
+
+| 文件 | 触发点 | 期望拒绝路径 |
+|---|---|---|
+| `invalid_unknown_reservation_released.json` | `side_effect_unknown=true` 且预留 `state=released` | `/run/reservations/0/state` |
+| `invalid_unknown_reservation_expired.json` | `side_effect_unknown=true` 且预留 `state=expired` | `/run/reservations/0/state` |
+
+### 3.10.3 检查顺序（两端必须一致，错了输出会分叉）
+
+`schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档裁决（纪律⑥）→
+副作用标志（纪律⑦）→ replay（纪律⑧）→ 工具注解一致性（纪律⑨）→ 预留保持（纪律⑩）`。
+
 ## 4. fixtures 清单与用途
 
 ### 4.1 `contract/fixtures/valid/`（14 条，全部必须通过）
@@ -418,13 +455,17 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 | `run_succeeded.json` | `succeeded` 状态 | `termination.reason=completed` + `error=null`（v0.3 去掉 `code:none` 哨兵） |
 | `run_failed.json` | `failed` 状态 | `termination.reason=tool_error` + `error.code=tool_failed`；`step.attempt=3`（边界） |
 | `run_cancelled.json` | `cancelled` 状态 | `termination.reason=cancelled_by_caller`；`approval.status=expired`（边界） |
-| `run_outcome_unknown.json` | `outcome_unknown` 状态 | 非幂等副作用失败的交代；`side_effect_unknown=true`；审计里带 `args_digest`（含 audit 链） |
+| `run_outcome_unknown.json` | `outcome_unknown` 状态 | 非幂等副作用失败的交代；`side_effect_unknown=true`；审计里带 `args_digest`（含 audit 链）；`run.reservations[]` 带一条 `held` 预留（v0.6 纪律⑩正例） |
 | `step_replay.json` | **v0.4 replay 样例**（纪律⑧） | 完整状态转移序列 `created→running→waiting_approval→running→succeeded`；审计里 4 条 `type=state_transition` 条目，链式连续、每条边都在权威表内 |
 | `run_unknown_resolved.json` | **v0.4 guard 样例**（纪律⑧） | `outcome_unknown→succeeded` **带 `evidence_ref`**（外部对账证据）—— 证明「带证据可以离开未知态」 |
-| `run_outcome_unknown.json` | **v0.5 `result_digest` 样例** | 审计载荷里带 `result_digest`（64 位小写 hex，工具算的真值）—— 证明新字段能表达且能过 `pattern`；**该 fixture 的哈希链已按新载荷重算** |
+| `run_outcome_unknown.json` | **v0.5 `result_digest` 样例** | 审计载荷里带 `result_digest`（64 位小写 hex，工具算的真值）—— 证明新字段能表达且能过 `pattern`；**该 fixture 的哈希链已按新载荷重算**；v0.6 起该条预留为 `held` |
 
 > **v0.5**：全部 14 份 valid fixture 的 `tools[]` 都带 `annotations`
 > （MCP ToolAnnotations 四键）⇒ 纪律⑨在 valid 侧**逐条被验证**（不是只有负例在跑）。
+
+> **v0.6**：`run_outcome_unknown.json` 的 `run.reservations[]` 带一条 `held` 预留
+> ⇒ 纪律⑩在 valid 侧有正例（`held` 放行；`run_multi_step.json` 的 `released` 在
+> `side_effect_unknown=false` 下不受限，继续通过）。
 
 > 覆盖判定由 `python tools/contract_check.py --coverage` 自动做：
 > 9 值 `run.status` 全出现、3 值 `run.policy.capability_tier`、3 值 `step[].effective_tier`、
@@ -436,7 +477,7 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 > ⚠️ `spec.framework` v0.3 起**不是枚举** ⇒ 不再要求「覆盖某个框架集合」；
 > 但 `--coverage` 仍**统计**出现过哪些值（`enums.framework`），供人看覆盖面。
 
-### 4.2 `contract/fixtures/invalid/`（恰好 14 条，全部必须被拒）
+### 4.2 `contract/fixtures/invalid/`（恰好 16 条，全部必须被拒）
 
 | 文件 | 触发点 | **期望拒绝路径** | 判据 |
 |---|---|---|---|
@@ -454,8 +495,10 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 | `invalid_replay_gap.json` | **v0.4：链式断裂**（第 2 条 `from=degraded`，上一条 `to=running`） | `/run/audit/1/payload/from` | 纪律⑧（判据 2） |
 | `invalid_tool_annotations_mismatch.json` | **v0.5：工具注解与 tier/side_effect 不一致**（annotations 四键齐全、值合法，但 `destructiveHint=true` 与 `tier=read` 冲突） | `/run/tools/0/annotations` | 纪律⑨（§3.8） |
 | `invalid_result_digest_format.json` | **v0.5：`result_digest` 不是 64 位小写 hex**（长度不足） | `/run/audit/0/payload/result_digest` | §3.9（schema `pattern`） |
+| `invalid_unknown_reservation_released.json` | **v0.6：副作用未知期间预留被释放**（`side_effect_unknown=true` 且预留 `state=released`） | `/run/reservations/0/state` | 纪律⑩（§3.10） |
+| `invalid_unknown_reservation_expired.json` | **v0.6：副作用未知期间预留失效**（`side_effect_unknown=true` 且预留 `state=expired`） | `/run/reservations/0/state` | 纪律⑩（§3.10） |
 
-> 这 12 条拒绝路径是**跨语言 conformance 的核心断言**：
+> 这 16 条拒绝路径是**跨语言 conformance 的核心断言**：
 > 两端必须报**同一条路径**，不是「都拒了」就算过。
 >
 > `invalid_audit_chain.json` 是**链校验专属负例**：它的 schema 形状完全合法
@@ -474,6 +517,10 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 > （annotations 四键齐全、值都是布尔）⇒ **只能**靠纪律⑨被拒；
 > `invalid_result_digest_format.json` 的审计链**已按新载荷重算、完全合法**
 > ⇒ **只能**靠 schema 的 `pattern` 被拒。
+>
+> **v0.6 的两条负例**同理：底稿即 valid 的 `run_outcome_unknown.json`，仅把预留 `state`
+> 改为 `released` / `expired` ⇒ schema 与审计链、转移表、纪律⑥⑦⑧⑨ 均合法
+> ⇒ **只能**靠纪律⑩被拒。
 
 ## 5. 「不一致怎么办」
 
@@ -498,7 +545,7 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 | # | 检查 | 判据 |
 |---|---|---|
 | 1 | 两端 `--all` 输出逐字节一致 | `diff` 空 |
-| 2 | 两端 `--digest` 输出逐字节一致（全部 28 份 fixture 各跑一遍：valid 14 + invalid 14） | `diff` 空 |
+| 2 | 两端 `--digest` 输出逐字节一致（全部 30 份 fixture 各跑一遍：valid 14 + invalid 16；Java golden 对拍 37 项 = 7 命令 + 30 digests） | `diff` 空 |
 | 3 | 两端 `--coverage` 输出逐字节一致，且 `missing` 为空 | `diff` 空 + `missing=[]` |
 | 4 | 两端 `--fields` 输出逐字节一致 | `diff` 空 |
 | 5 | schema 枚举集合 ⊆ 两端枚举实现集合 | 缺一个即红 |
@@ -513,6 +560,8 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 | 14 | **v0.5**：`invalid_tool_annotations_mismatch.json` 被拒于 `/run/tools/0/annotations` | `--all` 绿（纪律⑨） |
 | 15 | **v0.5**：`invalid_result_digest_format.json` 被拒于 `/run/audit/0/payload/result_digest` | `--all` 绿（schema `pattern`） |
 | 16 | **v0.5**：两端 `tools[].annotations` 与 `tier`/`side_effect` 逐条一致（纪律⑨两端都实现） | 两端 `--all` 输出逐字节一致 |
+| 17 | **v0.6**：`invalid_unknown_reservation_released.json` / `invalid_unknown_reservation_expired.json` 被拒于 `/run/reservations/0/state` | `--all` 绿（纪律⑩） |
+| 18 | **v0.6**：`side_effect_unknown=true` 时预留不得 `released` / `expired`（纪律⑩两端都实现；`held`/`settled` 放行） | 两端 `--all` 输出逐字节一致 |
 
 ## 6. 已知边界（v0.3 明确不支持）
 
@@ -586,3 +635,4 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 | v0.3.0 (TASK-035) | 2026-11-07 | **契约升 v0.3.0**（Review-01 的 P0 结构问题）。① `step` 改**数组**（`minItems≥1`）；② 新增 `run.reservations[]`（reserve→settle 结构化留痕，状态 `held/settled/released/expired`）；③ 审计时间戳 `ts` → **`ts_ms`**（epoch 毫秒整数，**进哈希**，公式改 `str(ts_ms)`）⇒ **全部审计哈希作废重算**；④ `args` **放开浮点**（LLM 参数 `temperature=0.7`），**金额/预算字段仍禁浮点**；⑤ `spec.version` 由 `const` 改**版本集合** `["0.2.0","0.3.0"]`，`$id` 改可解析 URI，**版本四处一致**（新增断言⑥）；⑥ `x-status-transitions` **取消 required**（唯一权威是 `status-transitions.json`）；⑦ 新增 `run.side_effect_unknown`（`outcome_unknown` 的读侧事实）；⑧ `run.error` 改**可空**（删 `code:"none"` 哨兵）；⑨ `spec.framework` **删枚举**改自由字符串；⑩ 新增 `step[].effective_tier` + **纪律⑥**（`= min(policy.capability_tier, tool.tier)`，越权即红）；⑪ 幂等 **4→2**（`run.idempotency_key` + `step[].dedupe_scope`；`tools[].idempotency_key_template` → `dedupe_key_template`；删 `step.idempotency_key`）；⑫ 「18 fields」改**自动导出**（`--fields --count`）；⑬ 顶层加**逃生舱**（`extensions` + `x-` 前缀）；⑭ 预算加五类 `used_tokens_*` 计数器（`max_tokens` 仅为粗护栏，不证明金额）；⑮ **JCS 键序改 UTF-16 码元序**（Python 不再用 `sort_keys=True`）+ 数字改 ES Number::toString；⑯ 修过时文字（README 与 `status-transitions.json` 的「9 份互不相同」→「均对齐权威表」）。**新增纪律⑦**（`side_effect_unknown` 与 `status` 一致）。**invalid 从 6 条增至 9 条**（新增 `step_not_array` / `reservation_bad_state` / `tier_privilege_escalation`）；**valid 从 9 条增至 11 条**（新增 `run_multi_step` / `step_float_args`） |
 | v0.4.0 (TASK-040) | 2026-11-07 | **契约升 v0.4.0**（语义层：让「篡改任一状态转移 ⇒ 同时破坏哈希链与转移表校验」成为机器可验证的性质）。① **权威转移表补边**：`created→waiting_approval`、`paused→failed`、`degraded→waiting_approval`、`degraded→outcome_unknown`、`outcome_unknown→cancelled`；**删边**：`outcome_unknown→running`（⚠️ **安全洞**：未经对账不得重入执行态）—— 该边在 `status-transitions.json` 的 `forbidden` 段被**显式黑名单**，校验器读到即判红；② 审计 `audit_entry.type` 由自由字符串改为**枚举**（12 值，**只增不删**），新增 `"state_transition"`；③ 新增 `$defs/state_transition_payload`（`{from,to,actor,cause,evidence_ref?}`，`actor` ∈ `control_plane/executor/human/policy`），用 `if/then` 约束「`type=="state_transition"` ⇒ payload 必须是该形状」；④ **新增 `--replay` 判据（纪律⑧，进 `--all`）**：重放状态转移序列，五条判据（首条 `from==created` / 链式连续 / 边在权威表内 / 离开 `outcome_unknown` 必带 `evidence_ref` / 状态名合法），任一不满足 ⇒ exit 2 + RFC 6901 路径；⑤ **§2.2.1 写死**「顶层 `patternProperties` + `additionalProperties:false` 的多余字段路径 = **父路径**」（Python/Java 共同口径，防止再分叉）；⑥ README 补「**终态 vs 准静态态**」区分（`outcome_unknown` 有出边但必须外部证据）；⑦ 版本四处统一 `0.4.0`（`spec.version` 集合加 `"0.4.0"`、`title`、`$id` 版本段）。**invalid 从 9 条增至 12 条**（新增 `invalid_illegal_edge` / `invalid_unknown_no_evidence` / `invalid_replay_gap`）；**valid 从 11 条增至 14 条**（新增 `step_replay` / `run_unknown_resolved`） |
 | v0.5.0 (TASK-050) | 2026-11-08 | **契约升 v0.5.0**（外审建议：工具能力档要有**标准出处**、审计结果要**可复现**）。① **新增 `$defs/tool_annotations`**：`tools[].annotations` **四键必填**（`readOnlyHint/destructiveHint/idempotentHint/openWorldHint`），标 `x-source: MCP ToolAnnotations (spec 2025-03-26+)`；② **新增纪律⑨**（§3.8）：`annotations` 与 `tier`/`side_effect` 的映射规则**写死**（`tier = destructive if destructiveHint else (read if readOnlyHint else write)`；`side_effect = none if readOnlyHint else (idempotent if idempotentHint else non_idempotent)`），不一致 ⇒ 拒绝路径 `/run/tools/<i>/annotations`（**不是** `/run/tools/<i>/tier`：事实来源是注解）；`openWorldHint` **不入推导链**（它是 `outcome_unknown` 的预测变量）；③ **`audit_payload.result`（自由字符串）删除**，改 `result_digest`（`^[0-9a-f]{64}$`，§3.9）—— 自由文本参与哈希 ⇒ 同一结果换个措辞哈希就变、不可复现；摘要口径 = **与 `args_digest` 同一套 canonical**（复用实现，不另写一套）；哈希公式与 `--verify-chain`/`--replay` 逻辑**不变**，但存量 fixture 的 `hash` 须**按新载荷重算**；④ 版本四处统一 `0.5.0`。**invalid 从 12 条增至 14 条**（新增 `invalid_tool_annotations_mismatch`（期望路径 `/run/tools/0/annotations`）/ `invalid_result_digest_format`（期望路径 `/run/audit/0/payload/result_digest`））；**valid 仍 14 条**（全部补 `annotations`；`run_outcome_unknown` 加 `result_digest`） |
+| v0.6.0 (TASK-051) | 2026-12-15 | **契约升 v0.6.0**（语义收紧，不改字段形状；依据 A2A 仓库讨论 #2429 社区评论——非 A2A TSC 结论：`outcome_unknown` 时释放预留 ⇒ 已扣费调用被重复花费/双花）。① **新增纪律⑩**（§3.10）：`run.side_effect_unknown == true` 时 `run.reservations[i].state` 不得为 `released` / `expired`（`held` / `settled` 允许；`side_effect_unknown == false` 不受限），违规 ⇒ 拒绝路径 `/run/reservations/<i>/state`（0 基下标）；规则由双端校验器执行（Python `check_unknown_reservation_hold()` / Java `ReservationHoldDiscipline.checkUnknownReservationHold()`），**不用 JSON Schema `if/then`**、不新增字段；② 版本四处统一 `0.6.0`（`spec.version` 集合追加 `"0.6.0"`、`title`、`$id` 版本段、`status-transitions.json` `version`；edges/forbidden 不变）；③ `run_outcome_unknown.json` 的 `run.reservations` 从 `[]` 改为**一条 `held` 预留**（审计条目/hash 不变）；④ **invalid 从 14 条增至 16 条**（新增 `invalid_unknown_reservation_released` / `invalid_unknown_reservation_expired`，期望路径均为 `/run/reservations/0/state`）；**valid 仍 14 条**；**fixtures 共 30 条**，**golden 对拍 37 项**（7 命令 + 30 digests）；⑤ 全部 30 份 fixture `spec.version` → `"0.6.0"`；检查顺序 → `schema → ⑤ → ④ → ⑥ → ⑦ → ⑧ → ⑨ → ⑩` |

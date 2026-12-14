@@ -1,7 +1,7 @@
 {
   "$comment": "failed 状态样例：工具报错终止，termination.reason=tool_error，error.code=tool_failed",
   "spec": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "clock": "wall",
     "framework": "agent_framework"
   },

@@ -1,7 +1,7 @@
 """对拍 golden：用**本仓 Python 实现**跑同样命令，与 `tools/golden/`（由 Java 实现生成）逐字节比较。
 
 用法：
-    python tools/check_golden.py            # 全量对拍（7 命令 + 26 digest + 退出码）
+    python tools/check_golden.py            # 全量对拍（7 命令 + 30 digest + 退出码）
     python tools/check_golden.py --quiet    # 只打结论
     python tools/check_golden.py --list     # 只列会对拍哪些项
 

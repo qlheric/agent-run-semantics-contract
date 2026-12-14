@@ -24,8 +24,9 @@
 | `MANIFEST.json` | 清单：`contract_version` / `java_commit` / `fixtures` / 每个输出的 sha256 | — |
 | `MANIFEST.generated.txt` | 生成时间与环境（**唯一允许每次变化的文件**） | — |
 
-**fixture 计数**：valid 14 + invalid 12 = **26** 份（契约 v0.4.0）。
-`digests/` 下 26 个文件，`exit_codes.json` 与 `MANIFEST.json` 各覆盖 26 份 fixture。
+**fixture 计数**：valid 14 + invalid 16 = **30** 份（契约 v0.6.0）。
+`digests/` 下 30 个文件，`exit_codes.json` 与 `MANIFEST.json` 各覆盖 30 份 fixture。
+（Java golden 对拍共 37 项 = 7 命令 + 30 digests。）
 
 ---
 
@@ -56,7 +57,7 @@ python tools/contract_check.py --verify-chain | diff -u tools/golden/verify_chai
 python tools/contract_check.py --replay        | diff -u tools/golden/replay.txt -
 ```
 
-fixture 的 digest 逐份对拍（26 份）：
+fixture 的 digest 逐份对拍（30 份）：
 
 ```bash
 for f in contract/fixtures/valid/*.json contract/fixtures/invalid/*.json; do
@@ -122,11 +123,11 @@ java -cp "java/control-plane/target/classes;<deps>" \
 | 命令 | 退出码 | 含义 |
 |---|---|---|
 | 七个命令（`--all` / `--schema` / `--coverage` / `--fields` / `--fields --count` / `--verify-chain` / `--replay`） | `0` | 全绿 |
-| `--digest` 命中**契约不符**的 fixture（**7 份**：`enum_out_of_range` / `extra_property` / `float_amount` / `missing_required` / `negative_budget` / `reservation_bad_state` / `step_not_array`） | `2` | fixture 本身不合法 |
-| `--digest` 其余 **19** 份 fixture | `0` | fixture 合法（invalid 里那 4 份只在**语义层**违规，schema 层仍合法 ⇒ digest 仍算得出） |
+| `--digest` 命中**契约不符**的 fixture（**8 份**：`enum_out_of_range` / `extra_property` / `float_amount` / `invalid_result_digest_format` / `missing_required` / `negative_budget` / `reservation_bad_state` / `step_not_array`） | `2` | fixture 本身不合法 |
+| `--digest` 其余 **22** 份 fixture | `0` | fixture 合法（invalid 里那 8 份只在**语义层**违规，schema 层仍合法 ⇒ digest 仍算得出） |
 
 > ⚠️ **别把「invalid fixture 的 digest 退出码」当成「invalid 被拒」的证据**：
-> `--digest` 只做 schema 层校验（+ 算 canonical），**不做**语义层纪律④⑤⑥⑦⑧的裁决。
+> `--digest` 只做 schema 层校验（+ 算 canonical），**不做**语义层纪律④⑤⑥⑦⑧⑨⑩的裁决。
 > invalid fixture 的**语义层**拒绝路径在 `all.txt` 里（`rejected <path> path=<RFC6901>`）。
 
 ---
@@ -158,7 +159,7 @@ golden 里的输出严格遵守：
 
 ## 6. 已知边界
 
-- golden 是 **v0.4.0** 契约的快照。契约升版本后必须**重新生成**并连同契约变更一起提交，
+- golden 是 **v0.6.0** 契约的快照。契约升版本后必须**重新生成**并连同契约变更一起提交，
   否则本目录会变成过期基准。
 - 本目录只覆盖**契约校验 CLI** 的输出，**不覆盖** HTTP API / MCP 代理 / 运行时的输出。
 - `MANIFEST.generated.txt` 的 `java_version` / `maven` 是**本机**信息，

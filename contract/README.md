@@ -1,9 +1,9 @@
-# Agent Run 语义契约 v0.5.0
+# Agent Run 语义契约 v0.6.0
 
 > **本文只定形状、不定实现。**
 > 单一真源 = `contract/run_semantics.schema.json`。Java 与 Python 两边各按它实现/校验，**不各写一套**；
 > 双端一致性由 `contract/fixtures/` + 同一组 `contract_check` 命令**逐字节比对**证明（协议见 `CONFORMANCE.md`）。
-> 版本 `0.5.0`；契约 ID 永不重命名，版本变了还是同一契约。
+> 版本 `0.6.0`；契约 ID 永不重命名，版本变了还是同一契约。
 >
 > **本 schema 描述的是「run 快照文档」**（`termination` / `error` / `audit` / `tools` 都是快照字段），
 > **不是 HTTP 请求体**；请求体形状在 TASK-001 另定。
@@ -20,7 +20,7 @@
 | 要改契约 | §4 演进规则 |
 | 要做双端一致性比对 | `CONFORMANCE.md` |
 
-**纪律速记（五条最容易犯的错）**
+**纪律速记（最容易犯的错）**
 
 1. `additionalProperties: false` 不许只写顶层 —— 嵌套的每一层 object 都要写；
 2. **金额**一律 `*_usd` / `*_micro` + `type: integer`（单位 micro-USD），**禁浮点**；
@@ -34,14 +34,17 @@
 6. **工具注解必须自洽**（v0.5）：`tools[].annotations`（MCP ToolAnnotations 四键必填）
    与 `tier`/`side_effect` 必须按 §2.4 的映射规则一致 —— 不一致即判红；
 7. **审计结果不写自由文本**（v0.5）：`payload.result`（自由字符串）已删，
-   改 `payload.result_digest`（64 位小写 hex）—— 自由文本参与哈希 ⇒ 不可复现。
+   改 `payload.result_digest`（64 位小写 hex）—— 自由文本参与哈希 ⇒ 不可复现；
+8. **副作用未知期间不得释放预留**（v0.6）：`run.side_effect_unknown == true` 时
+   `run.reservations[].state` 不得为 `released` / `expired`（`held` / `settled` 允许）——
+   必须保持 `held` 直到外部对账清除未知态。
 
 > **纪律① 的唯一例外**：`$defs/json_value` 与 `$defs/extensions` 里标了 `x-free-form` 的
 > object 分支（args 载荷容器、逃生舱）用 `additionalProperties: {$ref: json_value}` 而不是 `false` ——
 > 理由：**args 是自由 JSON 载荷**，字段名不可枚举，禁掉就没法表达任意工具参数。
 > 这条豁免只在 args 载荷容器与逃生舱上生效，别处一律 `additionalProperties: false`。
 
-**权威状态转移表 = `status-transitions.json`**（v0.4.0，机器可读，9 状态全覆盖 + 每条边）。
+**权威状态转移表 = `status-transitions.json`**（机器可读，9 状态全覆盖 + 每条边；`version` 与契约版本同步）。
 `schema.json` 只定**形状**（`status_targets`），不承载边；`fixtures/*.json` 根级的 `x-status-transitions` 只是**场景样例**（**均对齐权威表**，见 CONFORMANCE §3.5 纪律④），**任何消费方都不得拿某份 fixture 当权威**。
 M1 控制面启动时读本文件并用 `run.status` 枚举自检；契约修订时只改这一处。
 
@@ -89,6 +92,12 @@ M1 控制面启动时读本文件并用 `run.status` 枚举自检；契约修订
 > `outcome_unknown` 的**预测变量**；
 > ② `audit_payload.result`（自由字符串）**删除**，改 `result_digest`
 > （canonical bytes 的 sha256）—— 审计结果**可复现**。
+>
+> **v0.6 增量**（相对 v0.5；语义收紧，不改字段形状）：
+> 新增**纪律⑩**：`run.side_effect_unknown == true` 时 `run.reservations[i].state`
+> 不得为 `released` / `expired`（`held` / `settled` 允许），违规路径
+> `/run/reservations/<i>/state`（双端校验器执行，见 §2.6）；
+> `spec.version` 集合追加 `"0.6.0"`。
 
 ## 1. 必进字段（**数量自动导出，勿写死**）
 
@@ -103,7 +112,7 @@ M1 控制面启动时读本文件并用 `run.status` 枚举自检；契约修订
 
 | # | 字段 | 类型 | 必填 | 一句话语义 | 版本 |
 |---|---|---|---|---|---|
-| 1 | `spec.version` | string（**版本集合** `["0.2.0","0.3.0","0.4.0","0.5.0"]`，不再 `const`） | 是 | 契约版本，与字段演进解耦。新增版本只改 schema 这一处 | v0.3 |
+| 1 | `spec.version` | string（**版本集合** `["0.2.0","0.3.0","0.4.0","0.5.0","0.6.0"]`，不再 `const`） | 是 | 契约版本，与字段演进解耦。新增版本只改 schema 这一处 | v0.3 |
 | 2 | `run.status` + 根级 `x-status-transitions` | string 枚举(9) + object | status 是；`x-status-transitions` **否** | run 状态机与合法转移表（转移表是**契约级元数据**，挂在文档根，不塞进每份 run 快照）；`outcome_unknown` = 副作用可能已发生。**转移表可省略**，唯一权威是 `status-transitions.json` | v0.3 |
 | 3 | `step[].attempt` / `run.policy.max_attempts` | integer | 是 | 第几次尝试 / 重试上限 | v0.1 |
 | 4 | `step[].granted.deadline_at_ms` / `deadline_ms` / `clock` | integer / integer / enum | 是 | 绝对墙钟截止 + 本 step 时长上限 + 时钟约定（`wall`/`monotonic`） | v0.1 |
@@ -121,7 +130,7 @@ M1 控制面启动时读本文件并用 `run.status` 枚举自检；契约修订
 | 16 | `run.budget.currency` + `run.budget.price_snapshot_id` | string(3 位大写) / string | 是 | 成本口径必须指到一份价格快照，否则「成本」不可核 | v0.1 |
 | 17 | `run.clock` / `spec.clock` | enum(2) | 是 | 时间注入点（`wall`/`monotonic`），否则 deadline 不可测 | v0.1 |
 | 18 | `step[].grant_request` | object | 是 | `request_grant` 入参契约 `{run_id, step_id, attempt, **dedupe_scope**, tool, args/args_ref}`；控制面算 `args_digest` 并随 grant 回传，执行面复算校验 | v0.3 |
-| 19 | `run.reservations[]` | array\<object\> | 是（可为空数组） | **v0.3 新增**：预算预留/结算条目 `{id, step_id, attempt, amount_micro, price_snapshot_id, state, settled_micro, refund_micro}`，把 `reserve → settle` 两段扣费**结构化留痕** | v0.3 |
+| 19 | `run.reservations[]` | array\<object\> | 是（可为空数组） | **v0.3 新增**：预算预留/结算条目 `{id, step_id, attempt, amount_micro, price_snapshot_id, state, settled_micro, refund_micro}`，把 `reserve → settle` 两段扣费**结构化留痕**。**v0.6 纪律⑩**：`side_effect_unknown == true` 时 state 不得为 `released` / `expired`（§2.6） | v0.3 |
 | 20 | `run.side_effect_unknown` | boolean | 是 | **v0.3 新增**：`outcome_unknown` 的**读侧事实**（`status=outcome_unknown` ⇔ `true`，其余状态 ⇔ `false`） | v0.3 |
 | 21 | `step[].effective_tier` | enum(3) | 是 | **v0.3 新增**：本 step 的生效权限档，必须等于 `min(policy.capability_tier, tool.tier)`（顺序 `read<write<destructive`） | v0.3 |
 | 22 | `run.audit[].type` + `payload.from/to/actor/cause` | enum(12) / string | type 是；四字段是（`type="state_transition"` 时） | **v0.4 新增**：`state_transition` 审计条目承载**状态转移留痕** —— `from`/`to` 是转移两端，`actor` 是发起主体（`control_plane/executor/human/policy`），`cause` 是原因；`evidence_ref` 是可选的外部对账证据（**离开 `outcome_unknown` 时必填**） | v0.4 |
@@ -303,6 +312,23 @@ result_digest = sha256( canonical_json(canonicalize(result_value)).encode("utf-8
 > 变的只是 payload 里那个字段的值形态。但 payload 变了 ⇒ 哈希变了 ⇒
 > 存量数据的 `hash` 必须**按新公式重算**。
 
+### 2.6 结果未知时预留不得释放（v0.6）
+
+`run.side_effect_unknown == true`（`outcome_unknown`）表示非幂等副作用的结果未知 ——
+该次调用**可能已经扣费**。若此时把预算预留改成 `released` / `expired`，
+下一次尝试就能再次预扣同一笔预算 ⇒ 实际已扣费的调用被重复花费（双花）。
+
+**纪律⑩（双端校验器强制；不用 JSON Schema 的 `if/then`）**：
+
+* **触发**：`run.side_effect_unknown == true`（纪律⑦已保证此时 `run.status == outcome_unknown`）；
+* **判红**：`run.reservations[i].state` 为 `released` 或 `expired` ⇒ 路径 `/run/reservations/<i>/state`（i 为 0 基下标）；
+* **放行**：`held` / `settled`（多步 run 里此前步骤的预留可以已结算）；
+  `side_effect_unknown == false` 时完全不受本纪律限制；
+* 预留必须保持 `held` 直到外部对账清除未知态。
+
+> **谁裁决**：**控制面**（reserve / settle / release 只由控制面执行，见 §2.2）。
+> 背景：A2A 仓库讨论 #2429 的社区评论（2026-12-07）指出该双花风险；非 A2A TSC 结论。
+
 ## 3. `args_digest` 规范化算法
 
 算错幂等全错。契约写死（方案 §4.3）：
@@ -422,7 +448,7 @@ python tools/contract_check.py --digest contract/fixtures/valid/step_float_args.
 ### 4.1 `spec.version` 是**版本集合**（v0.3 起）
 
 v0.1 的 `spec.version` 是 `const "0.1.0"` ⇒ 每加一个版本都要改 const（且旧文档无法再通过校验）。
-v0.3 起改为**版本集合**（当前 `enum: ["0.2.0", "0.3.0", "0.4.0", "0.5.0"]`）：
+v0.3 起改为**版本集合**（当前 `enum: ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"]`）：
 
 * **新增版本只改这一处**（往 enum 里加一项）；
 * 旧版本文档**仍能通过校验**（老消费方按老语义读）；
@@ -434,6 +460,8 @@ v0.3 起改为**版本集合**（当前 `enum: ["0.2.0", "0.3.0", "0.4.0", "0.5.
 > **契约 ID 永不重命名**（仍是同一个契约，只是版本变了）。
 >
 > **v0.5**：集合加了 `"0.5.0"`；`$id` 版本段同步到 `v0.5.0`。
+>
+> **v0.6**：集合加了 `"0.6.0"`；`$id` 版本段同步到 `v0.6.0`。
 
 ## 5. 本契约明确**不做**什么
 

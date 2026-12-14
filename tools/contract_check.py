@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Agent Run 语义契约 v0.5.0 —— Python 侧校验器 / canonical digest 实现。
+"""Agent Run 语义契约 v0.6.0 —— Python 侧校验器 / canonical digest 实现。
 
 用途
 ----
@@ -388,7 +388,7 @@ def check_schema_discipline(schema: dict) -> list:
 # ---------------------------------------------------------------------------
 
 # 契约当前版本（唯一真值；四处必须与它一致）
-CURRENT_SPEC_VERSION = "0.5.0"
+CURRENT_SPEC_VERSION = "0.6.0"
 README_PATH = CONTRACT_DIR / "README.md"
 
 
@@ -961,6 +961,44 @@ def check_tool_annotations(doc) -> list:
     return problems
 
 
+def check_unknown_reservation_hold(doc) -> list:
+    """纪律⑩（v0.6）：副作用未知期间预留不得释放。
+
+    触发：`run.side_effect_unknown` 为布尔 `true`（纪律⑦已保证此时
+    `run.status == outcome_unknown`）。
+
+    检查：`run.reservations[i].state`；为 `released` / `expired` ⇒ 判红，
+    路径 `/run/reservations/<i>/state`（i 为 0 基下标）。
+    `held` / `settled` 放行（多步 run 里此前步骤的预留可以已 settled）；
+    `side_effect_unknown == false` 时完全不受本纪律限制。
+
+    形状不对（reservations 不是列表、元素不是 dict、state 缺失或非字符串）⇒
+    跳过，交给 schema 报错（否则同一处问题报两遍、双端输出分叉）。
+    """
+    problems = []
+    if not isinstance(doc, dict):
+        return problems
+    run = doc.get("run")
+    if not isinstance(run, dict) or run.get("side_effect_unknown") is not True:
+        return problems
+    reservations = run.get("reservations")
+    if not isinstance(reservations, list):
+        return problems  # 形状不对交给 schema 报错
+
+    for index, reservation in enumerate(reservations):
+        if not isinstance(reservation, dict):
+            continue
+        state = reservation.get("state")
+        if not isinstance(state, str):
+            continue  # 形状不对交给 schema 报错
+        if state in ("released", "expired"):
+            problems.append((
+                f"/run/reservations/{index}/state",
+                f"副作用未知期间预留不得释放：state={state}（必须保持 held 直到外部对账清除未知态）",
+            ))
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # --replay（v0.4 · 语义层重放判据）
 # ---------------------------------------------------------------------------
@@ -1095,7 +1133,7 @@ def cmd_all(_args) -> int:
         except json.JSONDecodeError as exc:
             out(f"failed {rel(path)}: JSON 解析失败 {exc}")
             continue
-        # 顺序：schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档裁决 → 副作用未知标志
+        # 顺序：schema → 审计链（纪律⑤）→ 转移表一致性（纪律④）→ 权限档（纪律⑥）→ 副作用标志（纪律⑦）→ replay（纪律⑧）→ 工具注解（纪律⑨）→ 预留保持（纪律⑩）
         errors = validate_doc(schema, doc)
         if errors:
             for err in errors:
@@ -1129,6 +1167,12 @@ def cmd_all(_args) -> int:
         annotation_errors = check_tool_annotations(doc)
         if annotation_errors:
             for pointer, message in annotation_errors:
+                out(f"failed {rel(path)} path={pointer} ({message})")
+            continue
+        # 纪律⑩（v0.6）：副作用未知期间预留不得释放
+        reservation_hold_errors = check_unknown_reservation_hold(doc)
+        if reservation_hold_errors:
+            for pointer, message in reservation_hold_errors:
                 out(f"failed {rel(path)} path={pointer} ({message})")
             continue
         valid_pass += 1
@@ -1177,6 +1221,12 @@ def cmd_all(_args) -> int:
         if annotation_errors:
             invalid_rejected += 1
             out(f"rejected {rel(path)} path={annotation_errors[0][0]}")
+            continue
+        # 纪律⑩（v0.6）：副作用未知期间预留不得释放
+        reservation_hold_errors = check_unknown_reservation_hold(doc)
+        if reservation_hold_errors:
+            invalid_rejected += 1
+            out(f"rejected {rel(path)} path={reservation_hold_errors[0][0]}")
             continue
         out(f"failed {rel(path)}: 本应被拒却通过了校验")
 
